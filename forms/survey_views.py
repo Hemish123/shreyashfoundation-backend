@@ -123,6 +123,23 @@ class SurveyLoginView(APIView):
         )
 
 
+MULTI_SELECT_ALLOWED = {
+    "Q26": {
+        "immediate_supervisor", "dept_leadership", "school_leadership",
+        "foundation_admin", "senior_foundation", "between_depts",
+        "not_experienced", "prefer_not_say",
+    },
+    "Q27": {
+        "freedom_views", "respectful_comm", "consultation",
+        "timely_info", "fairness", "coordination", "no_improvement",
+    },
+    "Q28": {
+        "improved_sig", "improved_some", "same",
+        "deteriorated_some", "deteriorated_sig", "not_sure",
+    },
+}
+
+
 class SurveyResponsesView(APIView):
     """
     POST /api/survey/responses/ (Public — No Auth)
@@ -142,6 +159,23 @@ class SurveyResponsesView(APIView):
                 {"status": "error", "message": "Field 'answers' must be a non-empty JSON object."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        answers = dict(answers)
+        for q_id, allowed in MULTI_SELECT_ALLOWED.items():
+            val = answers.get(q_id)
+            if isinstance(val, str):
+                val = [val] if val.strip() else []
+            if not isinstance(val, list) or len(val) == 0:
+                return Response(
+                    {"status": "error", "message": f"{q_id} requires at least one selection."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if any(not isinstance(item, str) or item not in allowed for item in val):
+                return Response(
+                    {"status": "error", "message": f"Invalid option value in {q_id}."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            answers[q_id] = list(dict.fromkeys(val))  # deduplicate, preserve order
 
         department_value = str(
             request.data.get("department_value") or answers.get("Q01") or ""
