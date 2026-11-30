@@ -80,10 +80,19 @@ def _serialize_invite(invite: SurveyInvite) -> dict:
     }
 
 
+SURVEY_ALLOWED_IDENTIFIERS = {
+    SURVEY_ACCOUNT["username"].lower(),
+    SURVEY_ACCOUNT["email"].lower(),
+    "abhaymangaldas@houseofmg.com",
+    "parul@mehtaemail.com",
+    "secretary.shreyas@gmail.com",
+}
+
+
 class SurveyLoginView(APIView):
     """
     POST /api/survey/login/ (Public)
-    Validates the single code-only SURVEY account (Romil / pranjalvejani19@gmail.com, PIN 2026)
+    Validates allowed SURVEY identifiers with PIN 2026
     and returns a SURVEY-scoped JWT token.
     """
     def post(self, request):
@@ -92,15 +101,10 @@ class SurveyLoginView(APIView):
             or request.data.get("username")
             or request.data.get("email")
             or ""
-        ).strip()
+        ).strip().lower()
         pin = str(request.data.get("pin") or "").strip()
 
-        valid_identifiers = {
-            SURVEY_ACCOUNT["username"].lower(),
-            SURVEY_ACCOUNT["email"].lower(),
-        }
-
-        if identifier.lower() not in valid_identifiers or pin != SURVEY_ACCOUNT["pin"]:
+        if identifier not in SURVEY_ALLOWED_IDENTIFIERS or pin != SURVEY_ACCOUNT["pin"]:
             return Response(
                 {
                     "status": "error",
@@ -109,13 +113,14 @@ class SurveyLoginView(APIView):
                 status=status.HTTP_401_UNAUTHORIZED,
             )
 
+        user_email = identifier if "@" in identifier else SURVEY_ACCOUNT["email"]
         token = generate_survey_jwt_token()
         return Response(
             {
                 "token": token,
                 "user": {
                     "username": SURVEY_ACCOUNT["username"],
-                    "email": SURVEY_ACCOUNT["email"],
+                    "email": user_email,
                     "role": SURVEY_ACCOUNT["role"],
                 },
             },
