@@ -673,6 +673,15 @@ def send_whatsapp_survey_link_message(recipient_number: str, invite_id: int, rec
                     recipient=clean_phone,
                     template_name=template_name or "survey_link_text",
                 )
+            # Log into CRM asynchronously so status callbacks match wamid & template_name
+            trigger_saas_crm_template(
+                phone=clean_phone,
+                template_name=template_name or "survey_link_text",
+                parameters={"invite_id": str(invite_id), "survey_url": survey_url},
+                language="en",
+                submission_id=invite_id,
+                message_id=msg_id,
+            )
             return {
                 "success": True,
                 "recipient": clean_phone,
