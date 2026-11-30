@@ -700,6 +700,20 @@ class EvaluationAssessmentSerializer(serializers.Serializer):
     - Psychomotor Assessment: Max 10 Marks
     Total Part Y: Exactly 30 Marks (5 + 5 + 10 + 10 = 30)
     """
+    M = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        help_text="M field (Yes/No)"
+    )
+    m = serializers.CharField(
+        required=False,
+        allow_blank=True,
+        allow_null=True,
+        default="",
+        help_text="Alias for M (Yes/No)"
+    )
     m_tag = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -782,8 +796,16 @@ class EvaluationAssessmentSerializer(serializers.Serializer):
     def validate(self, attrs):
         errors = {}
 
-        # Merge alias fields if provided
-        m_val = attrs.get('m_tag') or attrs.get('evaluator_m', '')
+        # Merge alias fields if provided (M / m / m_tag / evaluator_m)
+        raw_m = attrs.get('M') or attrs.get('m') or attrs.get('m_tag') or attrs.get('evaluator_m', '')
+        m_str = str(raw_m).strip() if raw_m is not None else ''
+        if m_str.lower() in ('yes', 'true', '1'):
+            m_val = 'Yes'
+        elif m_str.lower() in ('no', 'false', '0'):
+            m_val = 'No'
+        else:
+            m_val = m_str
+
         mi_val = attrs.get('mi_tag') or attrs.get('evaluator_mi', '')
         attrs['m_tag'] = m_val
         attrs['mi_tag'] = mi_val
@@ -844,6 +866,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
     mcq_score = serializers.SerializerMethodField()
     reward_marks = serializers.SerializerMethodField()
     submission_id = serializers.SerializerMethodField()
+    M = serializers.SerializerMethodField()
 
     class Meta:
         model = AdmissionApplication
@@ -862,6 +885,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
             'mcq_score',
             'total_part_x_score',
             'total_part_y_score',
+            'M',
             'alak_malak_months',
             'alak_malak_score',
             'sibling_opted_vk',
@@ -904,4 +928,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
 
     def get_submission_id(self, obj):
         return obj.submission_id or (obj.submission.id if obj.submission else None)
+
+    def get_M(self, obj):
+        return obj.evaluator_m or ""
 
