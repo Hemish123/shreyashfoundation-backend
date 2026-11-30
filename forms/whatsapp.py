@@ -594,7 +594,7 @@ def send_whatsapp_survey_link_message(recipient_number: str, invite_id: int, rec
     access_token = getattr(settings, 'WHATSAPP_ACCESS_TOKEN', '')
     base_survey_url = os.getenv('SURVEY_FORM_URL', 'https://shreyas.jmstech.co/survey').rstrip('/')
     survey_url = f"{base_survey_url}/{invite_id}"
-    template_name = os.getenv('WHATSAPP_SURVEY_TEMPLATE_NAME', '').strip()
+    template_name = os.getenv('WHATSAPP_SURVEY_TEMPLATE_NAME', 'shreyas_staff_survey_link').strip() or 'shreyas_staff_survey_link'
 
     if not phone_number_id or not access_token:
         logger.warning("WhatsApp credentials not set in .env for survey invite dispatch")

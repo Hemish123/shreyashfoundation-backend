@@ -178,8 +178,8 @@ class SurveyResponseAdmin(admin.ModelAdmin):
 
 @admin.register(SurveyInvite)
 class SurveyInviteAdmin(admin.ModelAdmin):
-    list_display = ('id', 'name', 'phone', 'send_count', 'whatsapp_status', 'sent_at', 'last_sent_at')
-    list_filter = ('whatsapp_status', 'sent_at', 'last_sent_at')
+    list_display = ('id', 'name', 'phone', 'send_count', 'whatsapp_status', 'is_submitted', 'submitted_at', 'sent_at', 'last_sent_at')
+    list_filter = ('whatsapp_status', 'is_submitted', 'sent_at', 'last_sent_at')
     search_fields = ('name', 'phone')
-    readonly_fields = ('sent_at',)
+    readonly_fields = ('sent_at', 'submitted_at')
 

@@ -75,6 +75,8 @@ def _serialize_invite(invite: SurveyInvite) -> dict:
         "last_sent_at": invite.last_sent_at.isoformat().replace("+00:00", "Z") if invite.last_sent_at else None,
         "send_count": invite.send_count,
         "whatsapp_status": invite.whatsapp_status,
+        "is_submitted": invite.is_submitted,
+        "submitted_at": invite.submitted_at.isoformat().replace("+00:00", "Z") if invite.submitted_at else None,
     }
 
 
@@ -150,7 +152,47 @@ class SurveyResponsesView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        # Enforce one-time submission per invite link
+        invite = None
+        invite_id = request.data.get("invite_id")
+        if invite_id is not None and str(invite_id).strip() != "":
+            if not str(invite_id).strip().isdigit():
+                return Response(
+                    {"status": "error", "message": "Invalid survey link."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            invite = SurveyInvite.objects.filter(id=int(invite_id)).first()
+            if not invite:
+                return Response(
+                    {"status": "error", "message": "Invalid or expired survey link."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+            if invite.is_submitted:
+                return Response(
+                    {
+                        "status": "error",
+                        "code": "ALREADY_SUBMITTED",
+                        "message": "This survey link has already been submitted and cannot be used again.",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+            # Atomic conditional update to prevent double-submit race conditions
+            updated = SurveyInvite.objects.filter(id=invite.id, is_submitted=False).update(
+                is_submitted=True,
+                submitted_at=timezone.now(),
+            )
+            if updated == 0:
+                return Response(
+                    {
+                        "status": "error",
+                        "code": "ALREADY_SUBMITTED",
+                        "message": "This survey link has already been submitted and cannot be used again.",
+                    },
+                    status=status.HTTP_409_CONFLICT,
+                )
+
         SurveyResponse.objects.create(
+            invite=invite,
             language=language,
             department_value=department_value,
             answers=answers,
@@ -303,3 +345,26 @@ class SurveyInviteResendView(APIView):
         invite.save(update_fields=["send_count", "last_sent_at", "whatsapp_status"])
 
         return Response(_serialize_invite(invite), status=status.HTTP_200_OK)
+
+
+class SurveyInviteStatusView(APIView):
+    """
+    GET /api/survey/invites/<id>/status/ (Public — No Auth)
+    Lets SurveyForm.jsx check whether a dynamic invite link has already been submitted.
+    Returns only { valid, is_submitted } with no PII.
+    """
+    def get(self, request, invite_id: int):
+        invite = SurveyInvite.objects.filter(id=invite_id).first()
+        if not invite:
+            return Response(
+                {"valid": False, "is_submitted": False, "message": "Invalid survey link."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            {
+                "valid": True,
+                "is_submitted": invite.is_submitted,
+            },
+            status=status.HTTP_200_OK,
+        )
+

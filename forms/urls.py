@@ -31,6 +31,7 @@ from .survey_views import (
     SurveyInvitesView,
     SurveyInviteDetailView,
     SurveyInviteResendView,
+    SurveyInviteStatusView,
 )
 
 urlpatterns = [
@@ -98,6 +99,7 @@ urlpatterns = [
     path('survey/login/', SurveyLoginView.as_view(), name='survey-login'),
     path('survey/responses/', SurveyResponsesView.as_view(), name='survey-responses'),
     path('survey/invites/', SurveyInvitesView.as_view(), name='survey-invites'),
+    path('survey/invites/<int:invite_id>/status/', SurveyInviteStatusView.as_view(), name='survey-invite-status'),
     path('survey/invites/<int:invite_id>/resend/', SurveyInviteResendView.as_view(), name='survey-invite-resend'),
     path('survey/invites/<int:invite_id>/', SurveyInviteDetailView.as_view(), name='survey-invite-detail'),
 ]

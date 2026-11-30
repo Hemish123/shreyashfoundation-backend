@@ -413,6 +413,13 @@ class SurveyResponse(models.Model):
         ('gu', 'Gujarati'),
     ]
 
+    invite = models.ForeignKey(
+        'SurveyInvite',
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name='responses',
+    )
     language = models.CharField(max_length=10, choices=LANGUAGE_CHOICES, default='en')
     department_value = models.CharField(max_length=255, db_index=True)
     answers = models.JSONField(default=dict)
@@ -437,6 +444,8 @@ class SurveyInvite(models.Model):
     sent_at = models.DateTimeField(auto_now_add=True)
     last_sent_at = models.DateTimeField(auto_now_add=True)
     whatsapp_status = models.CharField(max_length=30, default='PENDING')
+    is_submitted = models.BooleanField(default=False)
+    submitted_at = models.DateTimeField(null=True, blank=True)
 
     class Meta:
         db_table = 'survey_invites'
