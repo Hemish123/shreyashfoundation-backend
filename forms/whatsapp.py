@@ -7,6 +7,18 @@ from django.conf import settings
 
 logger = logging.getLogger(__name__)
 
+
+def _get_meta_request_params() -> dict:
+    """
+    Returns Meta's pre-computed `appsecret_proof` query parameter if `META_APPSECRET_PROOF`
+    is configured in settings / environment variables.
+    """
+    proof = (
+        getattr(settings, 'META_APPSECRET_PROOF', '')
+        or os.getenv('META_APPSECRET_PROOF', '')
+    ).strip()
+    return {"appsecret_proof": proof} if proof else {}
+
 # Single WhatsApp CRM SaaS Webhook URL (used directly in code, no .env dependency needed)
 WHATSAPP_CRM_WEBHOOK_URL = "https://whatsappcrmsaas-emdke9dnb4f8bne6.centralindia-01.azurewebsites.net/api/webhook/whatsapp/"
 
@@ -196,7 +208,7 @@ def send_whatsapp_template_message(recipient_number: str, submission_id: int, te
     }
 
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
@@ -308,7 +320,7 @@ def send_whatsapp_booklet_template(recipient_number: str, language: str = "gu", 
 
     try:
         logger.info(f"Sending WhatsApp Booklet Template '{template_name}' with PDF '{file_name}' to {clean_phone}...")
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
@@ -432,7 +444,7 @@ def send_whatsapp_interaction_scheduled_message(
 
     try:
         logger.info(f"[INTERACTION NOTIF] Sending template '{template_name}' to {clean_phone} (Date: {date_str}, Slot: {slot_no}, Time: {time_str})...")
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
@@ -538,7 +550,7 @@ def send_whatsapp_interaction_reminder_message(
             f"[INTERACTION REMINDER] Sending template '{template_name}' to {clean_phone} "
             f"(SubID: {submission_id}, AppNo: {application_number}, Date: {date_str}, Slot: {slot_no}, Time: {time_str})..."
         )
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
@@ -654,7 +666,7 @@ def send_whatsapp_survey_link_message(recipient_number: str, invite_id: int, rec
         }
 
     try:
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
@@ -798,7 +810,7 @@ def send_whatsapp_otp_template(
 
     try:
         logger.info(f"[ADMISSION OTP] Sending OTP template '{resolved_template}' to {clean_phone} (SubID: {submission_id})...")
-        response = requests.post(url, json=payload, headers=headers, timeout=10)
+        response = requests.post(url, json=payload, headers=headers, params=_get_meta_request_params(), timeout=10)
         try:
             res_data = response.json()
         except Exception:
