@@ -2896,10 +2896,15 @@ class AdmissionApplicationView(APIView):
             logger.info(f"[POST /api/admission-form/] Form SUBMITTED SUCCESSFULLY! Application Number: {application.application_number}")
 
             # 2. Dynamic Interaction Slot Auto-Allocation (10 kids/slot, 4 slots/day, Mon-Sat)
+            # Schedule strictly after the form submission date
+            from datetime import timedelta
             from .slot_service import allocate_next_available_interaction_slot
             from .whatsapp import send_whatsapp_interaction_scheduled_message
 
-            slot_info = allocate_next_available_interaction_slot()
+            submitted_local_date = timezone.localtime(application.form_submitted_at).date()
+            slot_info = allocate_next_available_interaction_slot(
+                reference_date=submitted_local_date + timedelta(days=1)
+            )
             application.interaction_date = slot_info["date"]
             application.interaction_slot_no = slot_info["slot_no"]
             application.interaction_time = slot_info["time"]

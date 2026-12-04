@@ -71,14 +71,21 @@ SLOT_DEFINITIONS = [
 
 def allocate_next_available_interaction_slot(reference_date=None, allow_admin_buffer: bool = False) -> dict:
     """
-    Finds the earliest available interaction slot starting from November 26, 2026:
-    - Starting Date: November 26, 2026 (Working days Mon-Sat, no fixed end date)
+    Finds the earliest available interaction slot strictly after the submission date
+    (and on or after INTERACTION_START_DATE = November 26, 2026):
+    - Starting Date: max(INTERACTION_START_DATE, reference_date or tomorrow)
     - Default Capacity: 10 children per slot (Auto-allocation strictly caps at 10).
     - Admin buffer: Admin can manually place up to 3 extra children (up to 13 per slot).
-    - Sundays are skipped automatically.
+    - Sundays and public holidays are skipped automatically.
     - First-come, first-served allocation on admission form completion.
     """
-    current_date = reference_date or INTERACTION_START_DATE
+    # Default to the day after today (local timezone) so interviews are never scheduled
+    # on or before the form submission date.
+    if reference_date is None:
+        current_date = timezone.localdate() + timedelta(days=1)
+    else:
+        current_date = reference_date
+
     if current_date < INTERACTION_START_DATE:
         current_date = INTERACTION_START_DATE
 
@@ -143,6 +150,15 @@ def validate_and_assign_admin_slot(application: AdmissionApplication, chosen_dat
     slot_match = next((s for s in SLOT_DEFINITIONS if s["slot_no"] == slot_no), None)
     if not slot_match:
         raise ValueError(f"Invalid slot_no {slot_no}. Must be between 1 and 4.")
+
+    # Ensure chosen_date is strictly after the application's form submission date
+    if application and application.form_submitted_at:
+        submitted_date = timezone.localtime(application.form_submitted_at).date()
+        if chosen_date <= submitted_date:
+            raise ValueError(
+                f"Selected date {chosen_date.strftime('%d-%m-%Y')} must be after the form submission date "
+                f"({submitted_date.strftime('%d-%m-%Y')})."
+            )
 
     # Check if Sunday or Public Holiday
     is_holiday, holiday_name = is_interaction_holiday(chosen_date)
