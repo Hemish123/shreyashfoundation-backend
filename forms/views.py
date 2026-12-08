@@ -2407,10 +2407,6 @@ class AdmissionFormEligibilityCheckView(APIView):
                 ),
             }, status=status.HTTP_200_OK)
 
-        if is_admission_link_expired():
-            logger.warning(f"[POST /api/admission-form/] Admission link expired for submission_id={submission.id}.")
-            return _build_link_expired_response(submission)
-
         if submission.payment_status != "RECEIVED":
             logger.warning(f"[GET /api/admission-form/check-eligibility/] Submission {submission_id} payment is {submission.payment_status}.")
             return Response({
