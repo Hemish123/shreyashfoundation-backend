@@ -2170,6 +2170,52 @@ class VerifyPaymentAndSendWhatsAppView(APIView):
 
 ADMISSION_FORM_OTP_TTL_SECONDS = 300  # 5 minutes (matches Meta 'otp' template validity period)
 ADMISSION_FORM_OTP_RESEND_COOLDOWN_SECONDS = 60
+# Global IST midnight cutoff after which ALL admission links (old & new) are permanently closed.
+# Override via env var ADMISSION_LINK_GLOBAL_EXPIRY_IST (ISO-8601, e.g. "2026-12-09T00:00:00+05:30").
+DEFAULT_ADMISSION_LINK_GLOBAL_EXPIRY_IST = "2026-12-09T00:00:00+05:30"
+
+
+def get_global_admission_link_expiry():
+    """
+    Returns the global IST midnight cutoff datetime after which no admission form can be opened.
+    """
+    import os
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    ist_tz = ZoneInfo("Asia/Kolkata")
+    raw = (os.getenv("ADMISSION_LINK_GLOBAL_EXPIRY_IST") or DEFAULT_ADMISSION_LINK_GLOBAL_EXPIRY_IST).strip()
+    if not raw:
+        return None
+    dt = datetime.fromisoformat(raw)
+    if timezone.is_naive(dt):
+        dt = timezone.make_aware(dt, ist_tz)
+    return dt.astimezone(ist_tz)
+
+
+def is_admission_link_expired(now=None) -> bool:
+    """
+    Returns True if current time is at or past the global IST midnight cutoff.
+    """
+    global_expiry = get_global_admission_link_expiry()
+    if not global_expiry:
+        return False
+    current_time = now or timezone.now()
+    return current_time >= global_expiry
+
+
+def _build_link_expired_response(submission: QuizSubmission = None) -> Response:
+    expiry_ist = get_global_admission_link_expiry()
+    return Response({
+        "status": "expired",
+        "error_code": "LINK_EXPIRED",
+        "link_expired": True,
+        "can_fill_form": False,
+        "otp_required": False,
+        "submission_id": submission.id if submission else None,
+        "expired_at": expiry_ist.isoformat() if expiry_ist else None,
+        "message": "This admission link has expired at 12:00 AM IST. Admissions are now closed.",
+    }, status=status.HTTP_410_GONE)
 
 
 def _extract_form_access_token(request) -> str:
@@ -2212,6 +2258,7 @@ def _build_eligible_form_payload(submission: QuizSubmission) -> dict:
         "otp_verified": True,
         "already_submitted": False,
         "submission_id": submission.id,
+        "link_expires_at": get_global_admission_link_expiry().isoformat() if get_global_admission_link_expiry() else None,
         "language": submission.language or "en",
         "score": submission.score,
         "tag": submission.tag,
@@ -2328,6 +2375,11 @@ class AdmissionFormEligibilityCheckView(APIView):
                 "message": f"Quiz submission {submission_id} does not exist."
             }, status=status.HTTP_404_NOT_FOUND)
 
+        # Check IST midnight (12:00 AM) link expiry BEFORE sending OTP
+        if is_admission_link_expired():
+            logger.warning(f"[GET /api/admission-form/check-eligibility/] Admission link expired for submission_id={submission.id}.")
+            return _build_link_expired_response(submission)
+
         # OTP Gate FIRST: For ANY valid submission_id, send OTP to its registered WhatsApp number
         # as soon as the link is opened if not yet verified.
         if not _is_submission_otp_verified(request, submission):
@@ -2354,6 +2406,10 @@ class AdmissionFormEligibilityCheckView(APIView):
                     else otp_info.get("error", "Unable to send OTP to your WhatsApp number. Please try resending.")
                 ),
             }, status=status.HTTP_200_OK)
+
+        if is_admission_link_expired():
+            logger.warning(f"[POST /api/admission-form/] Admission link expired for submission_id={submission.id}.")
+            return _build_link_expired_response(submission)
 
         if submission.payment_status != "RECEIVED":
             logger.warning(f"[GET /api/admission-form/check-eligibility/] Submission {submission_id} payment is {submission.payment_status}.")
@@ -2406,6 +2462,10 @@ class AdmissionFormSendOTPView(APIView):
                 "message": f"Quiz submission {submission_id} does not exist."
             }, status=status.HTTP_404_NOT_FOUND)
 
+        if is_admission_link_expired():
+            logger.warning(f"[POST /api/admission-form/send-otp/] Admission link expired for submission_id={submission.id}.")
+            return _build_link_expired_response(submission)
+
         otp_info = _issue_and_send_form_otp(submission, force_resend=True)
         if not otp_info.get("otp_sent"):
             return Response({
@@ -2448,6 +2508,10 @@ class AdmissionFormVerifyOTPView(APIView):
                 "message": f"Quiz submission {submission_id} does not exist."
             }, status=status.HTTP_404_NOT_FOUND)
 
+        if is_admission_link_expired():
+            logger.warning(f"[POST /api/admission-form/verify-otp/] Admission link expired for submission_id={submission.id}.")
+            return _build_link_expired_response(submission)
+
         if not submission.form_otp_code:
             return Response({
                 "status": "error",
@@ -2482,7 +2546,17 @@ class AdmissionFormVerifyOTPView(APIView):
         ])
 
         from .jwt_auth import generate_form_access_token
-        form_access_token = generate_form_access_token(submission.id, submission.whatsapp_number)
+        global_expiry = get_global_admission_link_expiry()
+        remaining_ttl = (
+            max(1, int((global_expiry - timezone.now()).total_seconds()))
+            if global_expiry
+            else 86400
+        )
+        form_access_token = generate_form_access_token(
+            submission.id,
+            submission.whatsapp_number,
+            ttl_seconds=min(86400, remaining_ttl),
+        )
 
         payload = _build_eligible_form_payload(submission)
         payload["message"] = "OTP verified successfully. You can now access the admission form."
@@ -2522,6 +2596,9 @@ class AdmissionFormAutoSaveDraftView(APIView):
                 "status": "error",
                 "message": f"Submission {submission_id} not found."
             }, status=status.HTTP_404_NOT_FOUND)
+
+        if is_admission_link_expired():
+            return _build_link_expired_response(submission)
 
         if not _is_submission_otp_verified(request, submission):
             return Response({
@@ -2574,6 +2651,9 @@ class AdmissionFormAutoSaveDraftView(APIView):
                     "error_code": "SUBMISSION_NOT_FOUND",
                     "message": f"Quiz submission with ID {sub_id_int} does not exist."
                 }, status=status.HTTP_404_NOT_FOUND)
+
+            if is_admission_link_expired():
+                return _build_link_expired_response(submission)
 
             if not _is_submission_otp_verified(request, submission):
                 return Response({
@@ -2681,7 +2761,29 @@ class AdmissionApplicationView(APIView):
 
         if not auth_header and ('text/html' in accept_header or not accept_header):
             import os
+            from django.http import HttpResponse
             from django.shortcuts import redirect
+
+            if is_admission_link_expired():
+                logger.warning(
+                    f"[BROWSER REDIRECT BLOCKED] Admission link expired for submission_id={submission_id}."
+                )
+                expired_html = (
+                    "<!DOCTYPE html><html><head><meta charset='utf-8'>"
+                    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+                    "<title>Admission Link Expired</title>"
+                    "<style>body{font-family:system-ui,-apple-system,sans-serif;display:flex;"
+                    "align-items:center;justify-content:center;min-height:100vh;margin:0;"
+                    "background:#f8fafc;color:#1e293b}.card{max-width:440px;background:#fff;"
+                    "padding:32px;border-radius:12px;box-shadow:0 4px 20px rgba(0,0,0,.08);"
+                    "text-align:center}h1{font-size:22px;margin:0 0 12px;color:#dc2626}"
+                    "p{margin:0;line-height:1.6;color:#475569}</style></head>"
+                    "<body><div class='card'><h1>Admission Link Expired</h1>"
+                    "<p>This admission link expired at 12:00 AM IST and can no longer be accessed. "
+                    "Please contact the school administration for assistance.</p></div></body></html>"
+                )
+                return HttpResponse(expired_html, status=410)
+
             frontend_base = (os.getenv("FRONTEND_BASE_URL") or "https://shreyas.jmstech.co").rstrip('/')
             target_url = f"{frontend_base}/admission-form/"
             if submission_id:
@@ -2859,6 +2961,10 @@ class AdmissionApplicationView(APIView):
                 "status": "error",
                 "message": f"Quiz submission {submission_id} not found."
             }, status=status.HTTP_404_NOT_FOUND)
+
+        if is_admission_link_expired():
+            logger.warning(f"[POST /api/admission-form/] Admission link expired for submission_id={submission.id}.")
+            return _build_link_expired_response(submission)
 
         if submission.payment_status != "RECEIVED":
             logger.error(f"[POST /api/admission-form/] Submission {submission_id} payment status is {submission.payment_status}.")
