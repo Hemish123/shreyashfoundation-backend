@@ -3686,8 +3686,11 @@ class AdminMeritBoardView(APIView):
         status_filter = (request.query_params.get("status") or "").strip().upper()
         search_query = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
 
+        has_standard = bool(standard and not standard.lower().startswith("all"))
+        has_medium = bool(medium and not medium.lower().startswith("all"))
+
         # If specific standard and medium provided, recompute for that slice
-        if standard and medium and not standard.lower().startswith("all") and not medium.lower().startswith("all"):
+        if has_standard and has_medium:
             if recompute:
                 recompute_summary = recompute_merit_rank_and_cutoff(standard=standard, medium=medium, cutoff_seats=cutoff_seats)
             ranked_apps = AdmissionApplication.objects.select_related('submission').filter(
@@ -3695,16 +3698,26 @@ class AdminMeritBoardView(APIView):
                 medium__iexact=medium
             ).exclude(admission_status__in=['CANCELLED', 'REJECTED']).order_by('-final_aggregate_score', 'merit_rank', 'created_at')
         else:
-            # If "All Standards" or "All Mediums" is selected, rank across all standard x medium pairs
-            all_pairs = AdmissionApplication.objects.values_list('standard', 'medium').distinct()
+            # Recompute for matching standard x medium pairs, then apply whichever single filter is set
+            pairs_qs = AdmissionApplication.objects.all()
+            if has_standard:
+                pairs_qs = pairs_qs.filter(standard__iexact=standard)
+            if has_medium:
+                pairs_qs = pairs_qs.filter(medium__iexact=medium)
+            all_pairs = pairs_qs.values_list('standard', 'medium').distinct()
             if recompute:
                 for std_val, med_val in all_pairs:
                     if std_val and med_val:
                         recompute_merit_rank_and_cutoff(standard=std_val, medium=med_val, cutoff_seats=cutoff_seats)
-            
+
             ranked_apps = AdmissionApplication.objects.select_related('submission').exclude(
                 admission_status__in=['CANCELLED', 'REJECTED']
-            ).order_by('-final_aggregate_score', 'merit_rank', 'created_at')
+            )
+            if has_standard:
+                ranked_apps = ranked_apps.filter(standard__iexact=standard)
+            if has_medium:
+                ranked_apps = ranked_apps.filter(medium__iexact=medium)
+            ranked_apps = ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at')
 
         # Compute accurate 4-Card Summary metrics BEFORE search/status filtering
         summary_counts = ranked_apps.aggregate(
