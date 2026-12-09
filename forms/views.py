@@ -2545,11 +2545,11 @@ class AdmissionFormVerifyOTPView(APIView):
 
         from .jwt_auth import generate_form_access_token
         global_expiry = get_global_admission_link_expiry()
-        remaining_ttl = (
-            max(1, int((global_expiry - timezone.now()).total_seconds()))
-            if global_expiry
-            else 86400
-        )
+        if global_expiry:
+            diff_seconds = int((global_expiry - timezone.now()).total_seconds())
+            remaining_ttl = diff_seconds if diff_seconds > 0 else 86400
+        else:
+            remaining_ttl = 86400
         form_access_token = generate_form_access_token(
             submission.id,
             submission.whatsapp_number,
