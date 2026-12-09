@@ -3682,9 +3682,13 @@ class AdminMeritBoardView(APIView):
         cutoff_seats = int(cutoff_param) if (cutoff_param and str(cutoff_param).strip().isdigit()) else 80
         recompute = request.query_params.get("recompute", "true").lower() in ["true", "1", "yes"]
 
-        # Additional UI Filter Parameters (Status & Global Search)
+        # Additional UI Filter Parameters (Status, Date & Global Search)
         status_filter = (request.query_params.get("status") or "").strip().upper()
         search_query = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
+        date_param = (request.query_params.get("date") or "").strip()
+        from_date_param = (request.query_params.get("from_date") or request.query_params.get("start_date") or "").strip()
+        to_date_param = (request.query_params.get("to_date") or request.query_params.get("end_date") or "").strip()
+        interaction_date_param = (request.query_params.get("interaction_date") or "").strip()
 
         has_standard = bool(standard and not standard.lower().startswith("all"))
         has_medium = bool(medium and not medium.lower().startswith("all"))
@@ -3718,6 +3722,22 @@ class AdminMeritBoardView(APIView):
             if has_medium:
                 ranked_apps = ranked_apps.filter(medium__iexact=medium)
             ranked_apps = ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at')
+
+        # Apply Date Filters (interaction_date only)
+        from django.utils.dateparse import parse_date
+        exact_date = interaction_date_param or date_param
+        if exact_date:
+            parsed = parse_date(exact_date)
+            if parsed:
+                ranked_apps = ranked_apps.filter(interaction_date=parsed)
+        if from_date_param:
+            parsed_from = parse_date(from_date_param)
+            if parsed_from:
+                ranked_apps = ranked_apps.filter(interaction_date__gte=parsed_from)
+        if to_date_param:
+            parsed_to = parse_date(to_date_param)
+            if parsed_to:
+                ranked_apps = ranked_apps.filter(interaction_date__lte=parsed_to)
 
         # Compute accurate 4-Card Summary metrics BEFORE search/status filtering
         summary_counts = ranked_apps.aggregate(
