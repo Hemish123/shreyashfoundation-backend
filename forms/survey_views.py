@@ -86,6 +86,7 @@ SURVEY_ALLOWED_IDENTIFIERS = {
     "abhaymangaldas@houseofmg.com",
     "parul@mehtaemail.com",
     "secretary.shreyas@gmail.com",
+    "admin@shreyasfoundation.in",
 }
 
 
