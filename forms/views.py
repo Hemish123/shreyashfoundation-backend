@@ -3936,6 +3936,146 @@ class AdminMeritBoardView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+class AdminMeritBoardExportView(APIView):
+    """
+    Export Merit Board to Excel (.xlsx) with all Merit Board filters applied.
+    GET /api/admin/merit-board/export/?standard=...&medium=...&status=...&admission_decision=...&interaction_date=...&search=...
+    Strictly restricted to ADMIN role.
+    """
+    def get(self, request):
+        denied = enforce_admin_token(request)
+        if denied:
+            return denied
+
+        _, logged_in_admin, role = get_authenticated_admin_user(request)
+        if role != 'ADMIN':
+            return Response({
+                "status": "error",
+                "message": "Access restricted. Only Admin users can export Merit Board data."
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        import openpyxl
+        from io import BytesIO
+        from openpyxl.styles import Font
+        from django.utils.dateparse import parse_date
+        from .serializers import MeritRankBoardSerializer
+
+        standard = (request.query_params.get("standard") or "").strip()
+        medium = (request.query_params.get("medium") or "").strip()
+        cutoff_param = request.query_params.get("cutoff")
+        cutoff_seats = int(cutoff_param) if (cutoff_param and str(cutoff_param).strip().isdigit()) else 80
+        status_filter = (request.query_params.get("status") or "").strip().upper()
+        decision_filter = (request.query_params.get("admission_decision") or "").strip().upper()
+        search_query = (request.query_params.get("search") or request.query_params.get("q") or "").strip()
+        date_param = (request.query_params.get("date") or "").strip()
+        from_date_param = (request.query_params.get("from_date") or request.query_params.get("start_date") or "").strip()
+        to_date_param = (request.query_params.get("to_date") or request.query_params.get("end_date") or "").strip()
+        interaction_date_param = (request.query_params.get("interaction_date") or "").strip()
+
+        has_standard = bool(standard and not standard.lower().startswith("all"))
+        has_medium = bool(medium and not medium.lower().startswith("all"))
+        exclude_inactive = status_filter not in ('CANCELLED', 'REJECTED')
+
+        ranked_apps = AdmissionApplication.objects.select_related('submission')
+        if exclude_inactive:
+            ranked_apps = ranked_apps.exclude(admission_status__in=['CANCELLED', 'REJECTED'])
+        if has_standard:
+            ranked_apps = ranked_apps.filter(standard__iexact=standard)
+        if has_medium:
+            ranked_apps = ranked_apps.filter(medium__iexact=medium)
+
+        exact_date = interaction_date_param or date_param
+        if exact_date:
+            parsed = parse_date(exact_date)
+            if parsed:
+                ranked_apps = ranked_apps.filter(interaction_date=parsed)
+        if from_date_param:
+            parsed_from = parse_date(from_date_param)
+            if parsed_from:
+                ranked_apps = ranked_apps.filter(interaction_date__gte=parsed_from)
+        if to_date_param:
+            parsed_to = parse_date(to_date_param)
+            if parsed_to:
+                ranked_apps = ranked_apps.filter(interaction_date__lte=parsed_to)
+
+        if status_filter and status_filter != "ALL":
+            ranked_apps = ranked_apps.filter(admission_status__iexact=status_filter)
+        if decision_filter and decision_filter != "ALL":
+            ranked_apps = ranked_apps.filter(admission_decision__iexact=decision_filter)
+
+        if search_query:
+            clean_digits = re.sub(r"\D", "", search_query)
+            search_cond = (
+                Q(child_first_name__icontains=search_query) |
+                Q(child_surname__icontains=search_query) |
+                Q(father_name__icontains=search_query) |
+                Q(mother_name__icontains=search_query) |
+                Q(application_number__icontains=search_query) |
+                Q(father_whatsapp__icontains=search_query) |
+                Q(mother_whatsapp__icontains=search_query)
+            )
+            if clean_digits:
+                search_cond |= Q(father_whatsapp__icontains=clean_digits) | Q(submission__whatsapp_number__icontains=clean_digits)
+            if search_query.isdigit():
+                search_cond |= Q(submission_id=int(search_query)) | Q(id=int(search_query))
+            ranked_apps = ranked_apps.filter(search_cond)
+
+        apps_list = list(ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at'))
+        serialized = MeritRankBoardSerializer(apps_list, many=True).data
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Merit Board"
+
+        headers = [
+            "Merit Rank", "Application No", "Submission ID", "Student Name", "Parent Name",
+            "Standard", "Medium", "Vibhag", "Contact Number",
+            "Part X Score", "Part Y Score", "Final Score",
+            "Auto Merit Status", "Merit Status", "Admission Decision", "Manual Override",
+            "Interaction Date", "Interaction Slot", "Interaction Time",
+        ]
+        ws.append(headers)
+        for cell in ws[1]:
+            cell.font = Font(bold=True)
+
+        for idx, (app_obj, item) in enumerate(zip(apps_list, serialized), start=1):
+            effective_rank = app_obj.merit_rank or idx
+            has_score = (app_obj.total_part_y_score or 0) > 0 or (app_obj.final_aggregate_score or 0) > 0
+            auto_status = "SELECTED" if (effective_rank <= cutoff_seats and has_score) else "WAITLISTED"
+            is_override = "Yes" if (app_obj.admission_status != auto_status) else "No"
+            ws.append([
+                effective_rank,
+                item.get("application_number", ""),
+                item.get("submission_id", ""),
+                item.get("student_name", ""),
+                item.get("parent_name", ""),
+                item.get("standard", ""),
+                item.get("medium", ""),
+                item.get("vibhag", ""),
+                item.get("contact_number", ""),
+                item.get("total_part_x_score", 0),
+                item.get("total_part_y_score", 0),
+                item.get("final_aggregate_score", 0),
+                auto_status,
+                app_obj.admission_status,
+                app_obj.admission_decision,
+                is_override,
+                str(app_obj.interaction_date) if app_obj.interaction_date else "",
+                app_obj.interaction_slot_no or "",
+                app_obj.interaction_time or "",
+            ])
+
+        buf = BytesIO()
+        wb.save(buf)
+        buf.seek(0)
+        response = HttpResponse(
+            buf.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+        response["Content-Disposition"] = 'attachment; filename="merit_board_export.xlsx"'
+        return response
+
+
 class AdminMeritCancellationView(APIView):
     """
     Cancellation handling with Automatic Waitlist Promotion:
