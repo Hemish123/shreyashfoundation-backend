@@ -3957,6 +3957,7 @@ class AdminMeritBoardExportView(APIView):
         import openpyxl
         from io import BytesIO
         from openpyxl.styles import Font
+        from django.http import HttpResponse
         from django.utils.dateparse import parse_date
         from .serializers import MeritRankBoardSerializer
 
