@@ -3801,6 +3801,15 @@ class AdminMeritBoardView(APIView):
                 app_obj.merit_rank = idx
 
         serializer = MeritRankBoardSerializer(paged_ranked_apps, many=True)
+        merit_items = []
+        for idx, (app_obj, item) in enumerate(zip(paged_ranked_apps, serializer.data), start=offset + 1):
+            effective_rank = app_obj.merit_rank or idx
+            has_score = (app_obj.total_part_y_score or 0) > 0 or (app_obj.final_aggregate_score or 0) > 0
+            auto_status = "SELECTED" if (effective_rank <= cutoff_seats and has_score) else "WAITLISTED"
+            item_dict = dict(item)
+            item_dict["auto_merit_status"] = auto_status
+            item_dict["is_manual_override"] = (app_obj.admission_status != auto_status)
+            merit_items.append(item_dict)
 
         return Response({
             "status": "success",
@@ -3815,8 +3824,8 @@ class AdminMeritBoardView(APIView):
                 "has_previous": page > 1
             },
             "total_applicants": total_applicants,
-            "returned_applicants": len(serializer.data),
-            "merit_list": serializer.data
+            "returned_applicants": len(merit_items),
+            "merit_list": merit_items
         }, status=status.HTTP_200_OK)
 
     def patch(self, request, application_id=None):
