@@ -4029,23 +4029,18 @@ class AdminMeritBoardExportView(APIView):
         ws.title = "Merit Board"
 
         headers = [
-            "Merit Rank", "Application No", "Submission ID", "Student Name", "Parent Name",
+            "Application No", "Submission ID", "Student Name", "Parent Name",
             "Standard", "Medium", "Vibhag", "Contact Number",
             "Part X Score", "Part Y Score", "Final Score",
-            "Auto Merit Status", "Merit Status", "Admission Decision", "Manual Override",
-            "Interaction Date", "Interaction Slot", "Interaction Time",
+            "Merit Status",
+            "Interaction Date",
         ]
         ws.append(headers)
         for cell in ws[1]:
             cell.font = Font(bold=True)
 
-        for idx, (app_obj, item) in enumerate(zip(apps_list, serialized), start=1):
-            effective_rank = app_obj.merit_rank or idx
-            has_score = (app_obj.total_part_y_score or 0) > 0 or (app_obj.final_aggregate_score or 0) > 0
-            auto_status = "SELECTED" if (effective_rank <= cutoff_seats and has_score) else "WAITLISTED"
-            is_override = "Yes" if (app_obj.admission_status != auto_status) else "No"
+        for app_obj, item in zip(apps_list, serialized):
             ws.append([
-                effective_rank,
                 item.get("application_number", ""),
                 item.get("submission_id", ""),
                 item.get("student_name", ""),
@@ -4057,13 +4052,8 @@ class AdminMeritBoardExportView(APIView):
                 item.get("total_part_x_score", 0),
                 item.get("total_part_y_score", 0),
                 item.get("final_aggregate_score", 0),
-                auto_status,
                 app_obj.admission_status,
-                app_obj.admission_decision,
-                is_override,
                 str(app_obj.interaction_date) if app_obj.interaction_date else "",
-                app_obj.interaction_slot_no or "",
-                app_obj.interaction_time or "",
             ])
 
         buf = BytesIO()
