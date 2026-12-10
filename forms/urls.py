@@ -55,6 +55,7 @@ urlpatterns = [
 
     # Step 5 & 6: Merit Board, Rating & Cutoff (First 80 selected, waitlist rollover on cancellation)
     path('admin/merit-board/', AdminMeritBoardView.as_view(), name='admin-merit-board'),
+    path('admin/merit-board/<int:application_id>/', AdminMeritBoardView.as_view(), name='admin-merit-board-detail'),
     path('admin/merit-board/cancel/<int:application_id>/', AdminMeritCancellationView.as_view(), name='admin-merit-cancel'),
 
     # Step 7: Print & Download Physical Form + Quiz Result Document

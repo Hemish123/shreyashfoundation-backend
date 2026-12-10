@@ -318,6 +318,7 @@ class AdmissionApplication(models.Model):
             ('SCHEDULED', 'Scheduled'),
             ('EVALUATED', 'Evaluated'),
             ('SELECTED', 'Selected'),
+            ('ADMITTED', 'Admitted'),
             ('WAITLISTED', 'Waitlisted'),
             ('CANCELLED', 'Cancelled'),
             ('REJECTED', 'Rejected'),

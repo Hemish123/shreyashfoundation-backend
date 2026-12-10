@@ -3678,7 +3678,9 @@ class AdminMeritBoardView(APIView):
         # Cutoff can be dynamically passed from the UI cutoff input box (e.g. ?cutoff=80)
         cutoff_param = request.query_params.get("cutoff")
         cutoff_seats = int(cutoff_param) if (cutoff_param and str(cutoff_param).strip().isdigit()) else 80
-        recompute = request.query_params.get("recompute", "true").lower() in ["true", "1", "yes"]
+        # Default recompute to false so manual PATCH edits to admission_status are preserved;
+        # pass ?recompute=true explicitly when recalculating ranks/cutoff.
+        recompute = request.query_params.get("recompute", "false").lower() in ["true", "1", "yes"]
 
         # Additional UI Filter Parameters (Status, Date & Global Search)
         status_filter = (request.query_params.get("status") or "").strip().upper()
@@ -3692,13 +3694,17 @@ class AdminMeritBoardView(APIView):
         has_medium = bool(medium and not medium.lower().startswith("all"))
 
         # If specific standard and medium provided, recompute for that slice
+        exclude_inactive = status_filter not in ('CANCELLED', 'REJECTED')
         if has_standard and has_medium:
             if recompute:
                 recompute_summary = recompute_merit_rank_and_cutoff(standard=standard, medium=medium, cutoff_seats=cutoff_seats)
             ranked_apps = AdmissionApplication.objects.select_related('submission').filter(
                 standard__iexact=standard,
                 medium__iexact=medium
-            ).exclude(admission_status__in=['CANCELLED', 'REJECTED']).order_by('-final_aggregate_score', 'merit_rank', 'created_at')
+            )
+            if exclude_inactive:
+                ranked_apps = ranked_apps.exclude(admission_status__in=['CANCELLED', 'REJECTED'])
+            ranked_apps = ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at')
         else:
             # Recompute for matching standard x medium pairs, then apply whichever single filter is set
             pairs_qs = AdmissionApplication.objects.all()
@@ -3712,9 +3718,9 @@ class AdminMeritBoardView(APIView):
                     if std_val and med_val:
                         recompute_merit_rank_and_cutoff(standard=std_val, medium=med_val, cutoff_seats=cutoff_seats)
 
-            ranked_apps = AdmissionApplication.objects.select_related('submission').exclude(
-                admission_status__in=['CANCELLED', 'REJECTED']
-            )
+            ranked_apps = AdmissionApplication.objects.select_related('submission')
+            if exclude_inactive:
+                ranked_apps = ranked_apps.exclude(admission_status__in=['CANCELLED', 'REJECTED'])
             if has_standard:
                 ranked_apps = ranked_apps.filter(standard__iexact=standard)
             if has_medium:
@@ -3737,10 +3743,11 @@ class AdminMeritBoardView(APIView):
             if parsed_to:
                 ranked_apps = ranked_apps.filter(interaction_date__lte=parsed_to)
 
-        # Compute accurate 4-Card Summary metrics BEFORE search/status filtering
+        # Compute accurate Summary metrics BEFORE search/status filtering
         summary_counts = ranked_apps.aggregate(
             total_ranked=Count('id'),
             selected_seats=Count(Case(When(admission_status='SELECTED', then=1), output_field=IntegerField())),
+            admitted_seats=Count(Case(When(admission_status='ADMITTED', then=1), output_field=IntegerField())),
             waitlisted=Count(Case(When(admission_status='WAITLISTED', then=1), output_field=IntegerField()))
         )
 
@@ -3749,6 +3756,7 @@ class AdminMeritBoardView(APIView):
             "medium": medium or "All Mediums",
             "total_ranked": summary_counts['total_ranked'] or 0,
             "selected_seats": summary_counts['selected_seats'] or 0,
+            "admitted_seats": summary_counts['admitted_seats'] or 0,
             "waitlisted": summary_counts['waitlisted'] or 0,
             "cutoff_seats": cutoff_seats,
             "cutoff_quota": cutoff_seats
@@ -3809,6 +3817,85 @@ class AdminMeritBoardView(APIView):
             "total_applicants": total_applicants,
             "returned_applicants": len(serializer.data),
             "merit_list": serializer.data
+        }, status=status.HTTP_200_OK)
+
+    def patch(self, request, application_id=None):
+        """
+        Edit admission_status directly from the Merit Board.
+        PATCH /api/admin/merit-board/<application_id>/
+        or PATCH /api/admin/merit-board/ with { "application_id": 12, "admission_status": "SELECTED" }
+        Strictly restricted to ADMIN role.
+        """
+        denied = enforce_admin_token(request)
+        if denied:
+            return denied
+
+        _, logged_in_admin, role = get_authenticated_admin_user(request)
+        if role != 'ADMIN':
+            return Response({
+                "status": "error",
+                "message": "Access restricted. Only Admin users can update admission_status."
+            }, status=status.HTTP_403_FORBIDDEN)
+
+        target_app_id = application_id or request.data.get("application_id") or request.data.get("id")
+        target_sub_id = request.data.get("submission_id")
+
+        app = None
+        if target_app_id is not None and str(target_app_id).strip().isdigit():
+            app = AdmissionApplication.objects.select_related('submission').filter(id=int(target_app_id)).first()
+        elif target_sub_id is not None and str(target_sub_id).strip().isdigit():
+            app = AdmissionApplication.objects.select_related('submission').filter(submission_id=int(target_sub_id)).first()
+
+        if not app:
+            return Response({
+                "status": "error",
+                "message": "Admission application not found. Provide a valid application_id or submission_id."
+            }, status=status.HTTP_404_NOT_FOUND)
+
+        # Support simple Yes/No decision ("YES" -> ADMITTED, "NO" -> CANCELLED) OR explicit admission_status
+        decision_raw = request.data.get("admission_decision")
+        if decision_raw is None:
+            decision_raw = request.data.get("decision")
+        if decision_raw is None:
+            decision_raw = request.data.get("admit")
+
+        if decision_raw is not None:
+            if isinstance(decision_raw, bool):
+                new_status = "ADMITTED" if decision_raw else "CANCELLED"
+            else:
+                dec_str = str(decision_raw).strip().upper()
+                if dec_str in ("YES", "TRUE", "1", "ADMIT", "ADMITTED"):
+                    new_status = "ADMITTED"
+                elif dec_str in ("NO", "FALSE", "0", "CANCEL", "CANCELLED"):
+                    new_status = "CANCELLED"
+                else:
+                    return Response({
+                        "status": "error",
+                        "message": "Invalid admission_decision. Use 'YES' (Admitted) or 'NO' (Cancelled)."
+                    }, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            new_status = str(request.data.get("admission_status") or request.data.get("status") or "").strip().upper()
+
+        valid_statuses = [choice[0] for choice in AdmissionApplication._meta.get_field('admission_status').choices]
+        if new_status not in valid_statuses:
+            return Response({
+                "status": "error",
+                "message": f"Invalid admission_status '{new_status}'. Allowed values: {', '.join(valid_statuses)}"
+            }, status=status.HTTP_400_BAD_REQUEST)
+
+        previous_status = app.admission_status
+        app.admission_status = new_status
+        app.save(update_fields=['admission_status'])
+
+        from .serializers import MeritRankBoardSerializer
+        return Response({
+            "status": "success",
+            "message": f"Admission status updated from {previous_status} to {new_status}.",
+            "application_id": app.id,
+            "application_number": app.application_number,
+            "previous_status": previous_status,
+            "admission_status": app.admission_status,
+            "application": MeritRankBoardSerializer(app).data
         }, status=status.HTTP_200_OK)
 
 
