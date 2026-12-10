@@ -2196,14 +2196,12 @@ def get_global_admission_link_expiry():
 def is_admission_link_expired(now=None) -> bool:
     """
     Returns True if current time is at or past the global IST midnight cutoff.
-    Temporarily disabled (returns False). Uncomment below to re-enable link expiry.
     """
-    return False
-    # global_expiry = get_global_admission_link_expiry()
-    # if not global_expiry:
-    #     return False
-    # current_time = now or timezone.now()
-    # return current_time >= global_expiry
+    global_expiry = get_global_admission_link_expiry()
+    if not global_expiry:
+        return False
+    current_time = now or timezone.now()
+    return current_time >= global_expiry
 
 
 def _build_link_expired_response(submission: QuizSubmission = None) -> Response:
