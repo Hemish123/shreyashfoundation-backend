@@ -3747,7 +3747,8 @@ class AdminMeritBoardView(APIView):
         summary_counts = ranked_apps.aggregate(
             total_ranked=Count('id'),
             selected_seats=Count(Case(When(admission_status='SELECTED', then=1), output_field=IntegerField())),
-            admitted_seats=Count(Case(When(admission_status='ADMITTED', then=1), output_field=IntegerField())),
+            admitted_seats=Count(Case(When(admission_decision='ADMITTED', then=1), output_field=IntegerField())),
+            cancelled_decisions=Count(Case(When(admission_decision='CANCELLED', then=1), output_field=IntegerField())),
             waitlisted=Count(Case(When(admission_status='WAITLISTED', then=1), output_field=IntegerField()))
         )
 
@@ -3757,6 +3758,7 @@ class AdminMeritBoardView(APIView):
             "total_ranked": summary_counts['total_ranked'] or 0,
             "selected_seats": summary_counts['selected_seats'] or 0,
             "admitted_seats": summary_counts['admitted_seats'] or 0,
+            "cancelled_decisions": summary_counts['cancelled_decisions'] or 0,
             "waitlisted": summary_counts['waitlisted'] or 0,
             "cutoff_seats": cutoff_seats,
             "cutoff_quota": cutoff_seats
@@ -3765,6 +3767,11 @@ class AdminMeritBoardView(APIView):
         # Apply Status Filter if provided (e.g. SELECTED, WAITLISTED)
         if status_filter and status_filter != "ALL":
             ranked_apps = ranked_apps.filter(admission_status__iexact=status_filter)
+
+        # Apply Separate Admission Decision Filter if provided (e.g. PENDING, ADMITTED, CANCELLED)
+        decision_filter = (request.query_params.get("admission_decision") or "").strip().upper()
+        if decision_filter and decision_filter != "ALL":
+            ranked_apps = ranked_apps.filter(admission_decision__iexact=decision_filter)
 
         # Apply Global Search (matches Student Name, Parent Name, Submission ID, Application No, Phone)
         if search_query:
@@ -3861,49 +3868,70 @@ class AdminMeritBoardView(APIView):
                 "message": "Admission application not found. Provide a valid application_id or submission_id."
             }, status=status.HTTP_404_NOT_FOUND)
 
-        # Support simple Yes/No decision ("YES" -> ADMITTED, "NO" -> CANCELLED) OR explicit admission_status
+        # Support updating admission_decision (YES -> ADMITTED, NO -> CANCELLED, PENDING)
+        # and/or admission_status (SELECTED / WAITLISTED / etc.) independently!
         decision_raw = request.data.get("admission_decision")
         if decision_raw is None:
             decision_raw = request.data.get("decision")
         if decision_raw is None:
             decision_raw = request.data.get("admit")
 
-        if decision_raw is not None:
-            if isinstance(decision_raw, bool):
-                new_status = "ADMITTED" if decision_raw else "CANCELLED"
-            else:
-                dec_str = str(decision_raw).strip().upper()
-                if dec_str in ("YES", "TRUE", "1", "ADMIT", "ADMITTED"):
-                    new_status = "ADMITTED"
-                elif dec_str in ("NO", "FALSE", "0", "CANCEL", "CANCELLED"):
-                    new_status = "CANCELLED"
-                else:
-                    return Response({
-                        "status": "error",
-                        "message": "Invalid admission_decision. Use 'YES' (Admitted) or 'NO' (Cancelled)."
-                    }, status=status.HTTP_400_BAD_REQUEST)
-        else:
-            new_status = str(request.data.get("admission_status") or request.data.get("status") or "").strip().upper()
+        status_raw = request.data.get("admission_status")
+        if status_raw is None:
+            status_raw = request.data.get("status")
 
-        valid_statuses = [choice[0] for choice in AdmissionApplication._meta.get_field('admission_status').choices]
-        if new_status not in valid_statuses:
+        if decision_raw is None and status_raw is None:
             return Response({
                 "status": "error",
-                "message": f"Invalid admission_status '{new_status}'. Allowed values: {', '.join(valid_statuses)}"
+                "message": "Provide 'admission_decision' (YES/NO/PENDING) and/or 'admission_status' (SELECTED/WAITLISTED/etc.)."
             }, status=status.HTTP_400_BAD_REQUEST)
 
         previous_status = app.admission_status
-        app.admission_status = new_status
-        app.save(update_fields=['admission_status'])
+        previous_decision = app.admission_decision
+        updated_fields = []
+
+        if decision_raw is not None:
+            if isinstance(decision_raw, bool):
+                new_decision = "ADMITTED" if decision_raw else "CANCELLED"
+            else:
+                dec_str = str(decision_raw).strip().upper()
+                if dec_str in ("YES", "TRUE", "1", "ADMIT", "ADMITTED"):
+                    new_decision = "ADMITTED"
+                elif dec_str in ("NO", "FALSE", "0", "CANCEL", "CANCELLED"):
+                    new_decision = "CANCELLED"
+                elif dec_str in ("PENDING", "RESET", ""):
+                    new_decision = "PENDING"
+                else:
+                    return Response({
+                        "status": "error",
+                        "message": "Invalid admission_decision. Use 'YES' (Admitted), 'NO' (Cancelled), or 'PENDING'."
+                    }, status=status.HTTP_400_BAD_REQUEST)
+            app.admission_decision = new_decision
+            updated_fields.append("admission_decision")
+
+        if status_raw is not None:
+            new_status = str(status_raw).strip().upper()
+            valid_statuses = [choice[0] for choice in AdmissionApplication._meta.get_field('admission_status').choices]
+            if new_status not in valid_statuses:
+                return Response({
+                    "status": "error",
+                    "message": f"Invalid admission_status '{new_status}'. Allowed values: {', '.join(valid_statuses)}"
+                }, status=status.HTTP_400_BAD_REQUEST)
+            app.admission_status = new_status
+            updated_fields.append("admission_status")
+
+        app.save(update_fields=updated_fields)
 
         from .serializers import MeritRankBoardSerializer
         return Response({
             "status": "success",
-            "message": f"Admission status updated from {previous_status} to {new_status}.",
+            "message": "Merit board entry updated successfully.",
             "application_id": app.id,
             "application_number": app.application_number,
             "previous_status": previous_status,
             "admission_status": app.admission_status,
+            "previous_decision": previous_decision,
+            "admission_decision": app.admission_decision,
             "application": MeritRankBoardSerializer(app).data
         }, status=status.HTTP_200_OK)
 

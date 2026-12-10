@@ -326,6 +326,16 @@ class AdmissionApplication(models.Model):
         default='SCHEDULED',
         help_text="First 80 are SELECTED; beyond cutoff are WAITLISTED; cancellations pass to next"
     )
+    admission_decision = models.CharField(
+        max_length=20,
+        choices=[
+            ('PENDING', 'Pending'),
+            ('ADMITTED', 'Admitted'),
+            ('CANCELLED', 'Cancelled'),
+        ],
+        default='PENDING',
+        help_text="Separate final admission Yes/No decision (ADMITTED / CANCELLED / PENDING)"
+    )
 
     form_submitted_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when complete admission form was submitted")
     created_at = models.DateTimeField(auto_now_add=True)

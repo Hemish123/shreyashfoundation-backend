@@ -899,6 +899,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
             'psychomotor_assessment',
             'final_aggregate_score',
             'admission_status',
+            'admission_decision',
             'interaction_date',
             'interaction_time',
             'interaction_slot_no',
