@@ -216,11 +216,13 @@ def recompute_merit_rank_and_cutoff(standard: str, medium: str, cutoff_seats: in
     for app in qs:
         new_rank = rank
         new_status = app.admission_status
-        if rank <= cutoff_seats and (app.total_part_y_score > 0 or app.final_aggregate_score > 0):
-            new_status = 'SELECTED'
-            selected_count += 1
-        elif rank > cutoff_seats:
+        # Never overwrite manual SELECTED or WAITLISTED status; only move initial statuses to WAITLISTED
+        if new_status in ('SUBMITTED', 'SCHEDULED', 'EVALUATED'):
             new_status = 'WAITLISTED'
+
+        if new_status == 'SELECTED':
+            selected_count += 1
+        elif new_status == 'WAITLISTED':
             waitlisted_count += 1
 
         if app.merit_rank != new_rank or app.admission_status != new_status:
