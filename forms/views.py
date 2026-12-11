@@ -4119,14 +4119,22 @@ class AdminMeritBoardExportView(APIView):
         highlight_fill = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
 
         for row_idx, (app_obj, item, is_hl) in enumerate(zip(apps_list, serialized, highlight_flags), start=2):
+            raw_std = str(item.get("standard", "") or "").strip()
+            display_std = "Nursery" if raw_std.lower() == "shishu" else raw_std
+            raw_vibhag = str(item.get("vibhag", "") or "").strip()
+            if display_std.lower() in ("playgroup", "nursery", "jr.kg", "sr.kg", "jr kg", "sr kg"):
+                display_vibhag = "Shishu"
+            else:
+                display_vibhag = raw_vibhag
+
             ws.append([
                 item.get("application_number", ""),
                 item.get("submission_id", ""),
                 item.get("student_name", ""),
                 item.get("parent_name", ""),
-                item.get("standard", ""),
+                display_std,
                 item.get("medium", ""),
-                item.get("vibhag", ""),
+                display_vibhag,
                 item.get("contact_number", ""),
                 item.get("total_part_x_score", 0),
                 item.get("total_part_y_score", 0),
