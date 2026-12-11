@@ -4027,7 +4027,7 @@ class AdminMeritBoardExportView(APIView):
 
         import openpyxl
         from io import BytesIO
-        from openpyxl.styles import Font
+        from openpyxl.styles import Font, PatternFill
         from django.http import HttpResponse
         from django.utils.dateparse import parse_date
         from .serializers import MeritRankBoardSerializer
@@ -4094,7 +4094,11 @@ class AdminMeritBoardExportView(APIView):
 
         apps_list = list(ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at'))
         if status_filter == "SELECTED":
-            apps_list = [a for a, _ in _order_selected_merit_apps(apps_list, standard)]
+            ordered_pairs = _order_selected_merit_apps(apps_list, standard)
+            apps_list = [a for a, _ in ordered_pairs]
+            highlight_flags = [h for _, h in ordered_pairs]
+        else:
+            highlight_flags = [False] * len(apps_list)
         serialized = MeritRankBoardSerializer(apps_list, many=True).data
 
         wb = openpyxl.Workbook()
@@ -4112,7 +4116,9 @@ class AdminMeritBoardExportView(APIView):
         for cell in ws[1]:
             cell.font = Font(bold=True)
 
-        for app_obj, item in zip(apps_list, serialized):
+        highlight_fill = PatternFill(start_color="E8F5E9", end_color="E8F5E9", fill_type="solid")
+
+        for row_idx, (app_obj, item, is_hl) in enumerate(zip(apps_list, serialized, highlight_flags), start=2):
             ws.append([
                 item.get("application_number", ""),
                 item.get("submission_id", ""),
@@ -4128,6 +4134,9 @@ class AdminMeritBoardExportView(APIView):
                 app_obj.admission_status,
                 str(app_obj.interaction_date) if app_obj.interaction_date else "",
             ])
+            if is_hl:
+                for cell in ws[row_idx]:
+                    cell.fill = highlight_fill
 
         buf = BytesIO()
         wb.save(buf)
