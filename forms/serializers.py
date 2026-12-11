@@ -867,6 +867,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
     reward_marks = serializers.SerializerMethodField()
     submission_id = serializers.SerializerMethodField()
     M = serializers.SerializerMethodField()
+    is_reinstated = serializers.BooleanField(source='merit_reinstated', read_only=True)
 
     class Meta:
         model = AdmissionApplication
@@ -900,6 +901,7 @@ class MeritRankBoardSerializer(serializers.ModelSerializer):
             'final_aggregate_score',
             'admission_status',
             'admission_decision',
+            'is_reinstated',
             'interaction_date',
             'interaction_time',
             'interaction_slot_no',

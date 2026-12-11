@@ -336,6 +336,11 @@ class AdmissionApplication(models.Model):
         default='PENDING',
         help_text="Separate final admission Yes/No decision (ADMITTED / CANCELLED / PENDING)"
     )
+    merit_reinstated = models.BooleanField(
+        default=False,
+        help_text="True when admission_decision was changed from CANCELLED (No) back to ADMITTED (Yes)"
+    )
+    merit_reinstated_at = models.DateTimeField(null=True, blank=True)
 
     form_submitted_at = models.DateTimeField(null=True, blank=True, help_text="Timestamp when complete admission form was submitted")
     created_at = models.DateTimeField(auto_now_add=True)

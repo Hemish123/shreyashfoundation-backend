@@ -3649,6 +3649,62 @@ class AdminEvaluationAssessmentView(APIView):
         }, status=status.HTTP_200_OK)
 
 
+def _get_selected_highlight_limit(standard: str) -> int:
+    """
+    Returns the highlight seat limit N for status=SELECTED based on standard:
+    - Playgroup -> 20
+    - Shishu / Nursery -> 60
+    - Jr.KG -> 20
+    - Sr.KG -> 105
+    - All other standards / All Standards -> 0
+    """
+    s = (standard or "").strip().lower()
+    if not s or s.startswith("all"):
+        return 0
+    if "playgroup" in s or s == "pg":
+        return 20
+    if "nursery" in s or "shishu" in s:
+        return 60
+    if s in ("jr.kg", "jr kg", "jrkg", "junior kg"):
+        return 20
+    if s in ("sr.kg", "sr kg", "srkg", "senior kg"):
+        return 105
+    return 0
+
+
+def _order_selected_merit_apps(apps_list: list, standard: str) -> list:
+    """
+    Applies the 4-group ordering & is_highlighted flag for status=SELECTED:
+      Group 1 (is_highlighted=True):  First N where admission_decision != CANCELLED and merit_reinstated == False
+      Group 2 (is_highlighted=False): admission_decision != CANCELLED and merit_reinstated == True
+      Group 3 (is_highlighted=False): Remaining after first N where admission_decision != CANCELLED and merit_reinstated == False
+      Group 4 (is_highlighted=False): admission_decision == CANCELLED (placed at bottom)
+    Returns list of (app_obj, is_highlighted) tuples.
+    """
+    limit = _get_selected_highlight_limit(standard)
+    active_regular = [
+        a for a in apps_list
+        if a.admission_decision != 'CANCELLED' and not a.merit_reinstated
+    ]
+    reinstated = [
+        a for a in apps_list
+        if a.admission_decision != 'CANCELLED' and a.merit_reinstated
+    ]
+    cancelled = [
+        a for a in apps_list
+        if a.admission_decision == 'CANCELLED'
+    ]
+
+    group1 = active_regular[:limit] if limit > 0 else []
+    group3 = active_regular[limit:] if limit > 0 else active_regular
+
+    ordered = [(a, True) for a in group1]
+    ordered.extend((a, False) for a in reinstated)
+    ordered.extend((a, False) for a in group3)
+    ordered.extend((a, False) for a in cancelled)
+    return ordered
+
+
 class AdminMeritBoardView(APIView):
     """
     Step 5 & 6: Student Rating & Cutoff Selection Board
@@ -3792,7 +3848,6 @@ class AdminMeritBoardView(APIView):
             ranked_apps = ranked_apps.filter(search_cond)
 
         # Pagination support (default page 1, 50 applicants per page)
-        total_applicants = ranked_apps.count()
         page = int(request.query_params.get("page", 1))
         page_size = int(request.query_params.get("page_size", request.query_params.get("limit", 50)))
         if page < 1:
@@ -3800,22 +3855,32 @@ class AdminMeritBoardView(APIView):
         if page_size < 1:
             page_size = 50
 
-        total_pages = (total_applicants + page_size - 1) // page_size if total_applicants > 0 else 1
-        offset = (page - 1) * page_size
-        paged_ranked_apps = list(ranked_apps[offset:offset + page_size])
+        if status_filter == "SELECTED":
+            all_selected = list(ranked_apps)
+            ordered_pairs = _order_selected_merit_apps(all_selected, standard)
+            total_applicants = len(ordered_pairs)
+            total_pages = (total_applicants + page_size - 1) // page_size if total_applicants > 0 else 1
+            offset = (page - 1) * page_size
+            paged_pairs = ordered_pairs[offset:offset + page_size]
+            paged_ranked_apps = [a for a, _ in paged_pairs]
+            highlight_flags = [h for _, h in paged_pairs]
+        else:
+            total_applicants = ranked_apps.count()
+            total_pages = (total_applicants + page_size - 1) // page_size if total_applicants > 0 else 1
+            offset = (page - 1) * page_size
+            paged_ranked_apps = list(ranked_apps[offset:offset + page_size])
+            highlight_flags = [False] * len(paged_ranked_apps)
+
         if not (standard and medium and not standard.lower().startswith("all") and not medium.lower().startswith("all")):
             for idx, app_obj in enumerate(paged_ranked_apps, start=offset + 1):
                 app_obj.merit_rank = idx
 
         serializer = MeritRankBoardSerializer(paged_ranked_apps, many=True)
         merit_items = []
-        for idx, (app_obj, item) in enumerate(zip(paged_ranked_apps, serializer.data), start=offset + 1):
-            effective_rank = app_obj.merit_rank or idx
-            has_score = (app_obj.total_part_y_score or 0) > 0 or (app_obj.final_aggregate_score or 0) > 0
-            auto_status = "SELECTED" if (effective_rank <= cutoff_seats and has_score) else "WAITLISTED"
+        for app_obj, item, is_hl in zip(paged_ranked_apps, serializer.data, highlight_flags):
             item_dict = dict(item)
-            item_dict["auto_merit_status"] = auto_status
-            item_dict["is_manual_override"] = (app_obj.admission_status != auto_status)
+            item_dict["is_reinstated"] = bool(app_obj.merit_reinstated)
+            item_dict["is_highlighted"] = bool(is_hl)
             merit_items.append(item_dict)
 
         return Response({
@@ -3908,6 +3973,11 @@ class AdminMeritBoardView(APIView):
                     }, status=status.HTTP_400_BAD_REQUEST)
             app.admission_decision = new_decision
             updated_fields.append("admission_decision")
+            # Reinstatement rule: CANCELLED (No) -> ADMITTED (Yes) marks merit_reinstated = True
+            if previous_decision == "CANCELLED" and new_decision == "ADMITTED":
+                app.merit_reinstated = True
+                app.merit_reinstated_at = timezone.now()
+                updated_fields.extend(["merit_reinstated", "merit_reinstated_at"])
 
         if status_raw is not None:
             new_status = str(status_raw).strip().upper()
@@ -3932,6 +4002,7 @@ class AdminMeritBoardView(APIView):
             "admission_status": app.admission_status,
             "previous_decision": previous_decision,
             "admission_decision": app.admission_decision,
+            "is_reinstated": bool(app.merit_reinstated),
             "application": MeritRankBoardSerializer(app).data
         }, status=status.HTTP_200_OK)
 
@@ -4022,6 +4093,8 @@ class AdminMeritBoardExportView(APIView):
             ranked_apps = ranked_apps.filter(search_cond)
 
         apps_list = list(ranked_apps.order_by('-final_aggregate_score', 'merit_rank', 'created_at'))
+        if status_filter == "SELECTED":
+            apps_list = [a for a, _ in _order_selected_merit_apps(apps_list, standard)]
         serialized = MeritRankBoardSerializer(apps_list, many=True).data
 
         wb = openpyxl.Workbook()
